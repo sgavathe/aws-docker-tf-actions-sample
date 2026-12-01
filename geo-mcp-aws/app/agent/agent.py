@@ -28,6 +28,8 @@ LLM_PROVIDER = os.environ.get("LLM_PROVIDER", "ollama")
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434")
 MAX_TOOL_FAILURES = int(os.environ.get("MAX_TOOL_FAILURES", "3"))   # same tool failing this often ends the turn
 BEDROCK_MODEL_ID = os.environ.get("BEDROCK_MODEL_ID", "us.amazon.nova-lite-v1:0")
+# Optional second model tried when the first is throttled (daily token quota is per model).
+BEDROCK_FALLBACK_MODEL_ID = os.environ.get("BEDROCK_FALLBACK_MODEL_ID", "")
 MODEL = BEDROCK_MODEL_ID if LLM_PROVIDER == "bedrock" else os.environ.get("OLLAMA_MODEL", "qwen2.5:14b")
 # sigv4: the MCP server is an IAM-protected Lambda URL. The request is signed with this Lambda's
 # role and the user's token moves to X-MCP-Authorization (the server puts it back).
@@ -296,12 +298,17 @@ def simple_schema(node):
     return out
 
 
+class ModelBusy(RuntimeError):
+    """Throttled by the model service; the text is safe to show to the user."""
+
+
 def bedrock_chat(messages, tools) -> dict:
     global _bedrock
     if _bedrock is None:
         import boto3
         from botocore.config import Config
-        _bedrock = boto3.client("bedrock-runtime", config=Config(read_timeout=120, retries={"mode": "adaptive"}))
+        _bedrock = boto3.client("bedrock-runtime", config=Config(
+            read_timeout=120, retries={"mode": "adaptive", "max_attempts": 6}))
     system, msgs = to_bedrock(messages)
     specs = [{"toolSpec": {"name": t["function"]["name"],
                            "description": (t["function"]["description"] or t["function"]["name"])[:4000],
@@ -310,7 +317,20 @@ def bedrock_chat(messages, tools) -> dict:
           "inferenceConfig": {"temperature": 0.1, "maxTokens": 2048}}
     if specs:
         kw["toolConfig"] = {"tools": specs}
-    resp = _bedrock.converse(**kw)
+    try:
+        resp = _bedrock.converse(**kw)
+    except _bedrock.exceptions.ThrottlingException as exc:
+        # Retries already ran. A daily-token throttle will not clear in seconds: try the fallback
+        # model (its quota is separate), otherwise raise a message the user can act on.
+        if BEDROCK_FALLBACK_MODEL_ID and kw["modelId"] != BEDROCK_FALLBACK_MODEL_ID:
+            print(f"[agent] {kw['modelId']} throttled; using {BEDROCK_FALLBACK_MODEL_ID}", file=sys.stderr)
+            kw["modelId"] = BEDROCK_FALLBACK_MODEL_ID
+            resp = _bedrock.converse(**kw)
+        else:
+            daily = "per day" in str(exc)
+            raise ModelBusy("The model's daily token quota is used up. Try again after midnight UTC "
+                            "(7 pm Eastern)." if daily else
+                            "The model is busy right now. Wait a few seconds and ask again.") from exc
     text, calls = [], []
     for b in resp["output"]["message"]["content"]:
         if "text" in b:
