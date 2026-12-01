@@ -290,7 +290,11 @@ async def _with_pings(events, every: float = 15.0):
         except Exception as exc:  # full traceback to the log; the user sees the error type only
             traceback.print_exc(file=sys.stderr)
             kind = describe(exc).split(":", 1)[0]
-            await q.put({"type": "error", "message": f"{kind}: the request failed (details in the chat function's log)"})
+            if type(exc).__name__ == "ModelBusy":   # raised by agent.py with a user-safe message
+                msg = str(exc)
+            else:
+                msg = f"{kind}: the request failed (details in the chat function's log)"
+            await q.put({"type": "error", "message": msg})
         finally:
             await q.put(done)
 
