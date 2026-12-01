@@ -8,6 +8,8 @@ offer the MCP tools to the model -> execute tool calls until it answers.
 LLM_PROVIDER picks the model backend; nothing else changes:
   ollama   (default) local model, air-gapped enclave
   bedrock  Amazon Bedrock Converse API with IAM (AWS deployment; no API key)
+  openai   any OpenAI-compatible chat API with an API key: OpenAI itself, or Anthropic's
+           compatibility endpoint (OPENAI_BASE_URL=https://api.anthropic.com/v1)
 """
 
 from __future__ import annotations
@@ -30,7 +32,12 @@ MAX_TOOL_FAILURES = int(os.environ.get("MAX_TOOL_FAILURES", "3"))   # same tool 
 BEDROCK_MODEL_ID = os.environ.get("BEDROCK_MODEL_ID", "us.amazon.nova-lite-v1:0")
 # Optional second model tried when the first is throttled (daily token quota is per model).
 BEDROCK_FALLBACK_MODEL_ID = os.environ.get("BEDROCK_FALLBACK_MODEL_ID", "")
-MODEL = BEDROCK_MODEL_ID if LLM_PROVIDER == "bedrock" else os.environ.get("OLLAMA_MODEL", "qwen2.5:14b")
+OPENAI_BASE_URL = os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/")
+OPENAI_MODEL = os.environ.get("OPENAI_MODEL", "")
+OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY", "")
+MODEL = (BEDROCK_MODEL_ID if LLM_PROVIDER == "bedrock"
+         else OPENAI_MODEL if LLM_PROVIDER == "openai"
+         else os.environ.get("OLLAMA_MODEL", "qwen2.5:14b"))
 # sigv4: the MCP server is an IAM-protected Lambda URL. The request is signed with this Lambda's
 # role and the user's token moves to X-MCP-Authorization (the server puts it back).
 MCP_AUTH_MODE = os.environ.get("MCP_AUTH_MODE", "bearer")
@@ -217,6 +224,8 @@ def result_data(res):
 async def chat(messages, tools):
     if LLM_PROVIDER == "bedrock":
         return await asyncio.to_thread(bedrock_chat, messages, tools)
+    if LLM_PROVIDER == "openai":
+        return await openai_chat(messages, tools)
     async with httpx2.AsyncClient(timeout=600) as http:
         r = await http.post(f"{OLLAMA_URL}/api/chat", json={
             "model": MODEL, "messages": messages, "tools": tools, "stream": False,
@@ -345,6 +354,54 @@ def bedrock_chat(messages, tools) -> dict:
         msg["tool_calls"] = calls
     u = resp.get("usage") or {}
     msg["_usage"] = {"input": int(u.get("inputTokens", 0)), "output": int(u.get("outputTokens", 0))}
+    return msg
+
+
+# ---------------------------------------------------------------- OpenAI-compatible API (API key)
+
+def to_openai(messages: list[dict]) -> list[dict]:
+    """Ollama-style history -> OpenAI chat messages (tool call arguments must be JSON strings)."""
+    out = []
+    for m in messages:
+        if m["role"] == "assistant" and m.get("tool_calls"):
+            calls = []
+            for c in m["tool_calls"]:
+                a = c["function"].get("arguments") or {}
+                calls.append({"id": c["id"], "type": "function", "function": {
+                    "name": c["function"]["name"], "arguments": a if isinstance(a, str) else json.dumps(a)}})
+            out.append({"role": "assistant", "content": m.get("content") or None, "tool_calls": calls})
+        elif m["role"] == "tool":
+            out.append({"role": "tool", "tool_call_id": m.get("tool_call_id", ""),
+                        "content": str(m.get("content", "")) or "(empty)"})
+        else:
+            out.append({"role": m["role"], "content": str(m.get("content", "") or "")})
+    return out
+
+
+async def openai_chat(messages, tools) -> dict:
+    if not (OPENAI_API_KEY and OPENAI_MODEL):
+        raise ModelBusy("The model is not configured (OPENAI_API_KEY and OPENAI_MODEL).")
+    body = {"model": OPENAI_MODEL, "messages": to_openai(messages), "temperature": 0.1, "max_tokens": 2048}
+    if tools:
+        body["tools"] = tools
+    async with httpx2.AsyncClient(timeout=120) as http:
+        r = await http.post(f"{OPENAI_BASE_URL}/chat/completions", json=body,
+                            headers={"Authorization": f"Bearer {OPENAI_API_KEY}"})
+    if r.status_code == 429:
+        raise ModelBusy("The model is busy right now. Wait a few seconds and ask again.")
+    if r.status_code >= 400:
+        print(f"[agent] openai-compatible {r.status_code}: {r.text[:500]}", file=sys.stderr)
+        r.raise_for_status()
+    data = r.json()
+    m = data["choices"][0]["message"]
+    msg = {"role": "assistant", "content": (m.get("content") or "").strip()}
+    calls = [{"id": c["id"], "function": {"name": c["function"]["name"],
+                                          "arguments": json.loads(c["function"].get("arguments") or "{}")}}
+             for c in m.get("tool_calls") or []]
+    if calls:
+        msg["tool_calls"] = calls
+    u = data.get("usage") or {}
+    msg["_usage"] = {"input": int(u.get("prompt_tokens", 0)), "output": int(u.get("completion_tokens", 0))}
     return msg
 
 
