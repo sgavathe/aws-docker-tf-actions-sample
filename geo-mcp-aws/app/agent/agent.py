@@ -35,6 +35,7 @@ BEDROCK_FALLBACK_MODEL_ID = os.environ.get("BEDROCK_FALLBACK_MODEL_ID", "")
 OPENAI_BASE_URL = os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/")
 OPENAI_MODEL = os.environ.get("OPENAI_MODEL", "")
 OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY", "")
+OPENAI_TEMPERATURE = os.environ.get("OPENAI_TEMPERATURE", "")   # empty = do not send
 MODEL = (BEDROCK_MODEL_ID if LLM_PROVIDER == "bedrock"
          else OPENAI_MODEL if LLM_PROVIDER == "openai"
          else os.environ.get("OLLAMA_MODEL", "qwen2.5:14b"))
@@ -381,7 +382,9 @@ def to_openai(messages: list[dict]) -> list[dict]:
 async def openai_chat(messages, tools) -> dict:
     if not (OPENAI_API_KEY and OPENAI_MODEL):
         raise ModelBusy("The model is not configured (OPENAI_API_KEY and OPENAI_MODEL).")
-    body = {"model": OPENAI_MODEL, "messages": to_openai(messages), "temperature": 0.1, "max_tokens": 2048}
+    body = {"model": OPENAI_MODEL, "messages": to_openai(messages), "max_tokens": 2048}
+    if OPENAI_TEMPERATURE:   # newer models reject temperature, so it is only sent when set
+        body["temperature"] = float(OPENAI_TEMPERATURE)
     if tools:
         body["tools"] = tools
     async with httpx2.AsyncClient(timeout=120) as http:
