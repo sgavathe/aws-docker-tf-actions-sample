@@ -84,7 +84,9 @@ def resolve_place(name: str) -> tuple[str, float, float]:
     for k, v in PLACES.items():
         if k in key or key in k:
             return v
-    raise ValueError(f"unknown place {name!r}; known places: {sorted({v[0] for v in PLACES.values()})}")
+    raise ValueError(f"unknown place {name!r}; known places: {sorted({v[0] for v in PLACES.values()})}. "
+                     "For a county, city or region (e.g. Loudoun, Fairfax, Northern Virginia, Hampton Roads, "
+                     "Tri-Cities) call the crash tools with juris=<name> instead of place.")
 
 RO = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False)
 RW = ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False)

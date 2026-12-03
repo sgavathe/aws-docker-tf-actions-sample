@@ -56,7 +56,7 @@ def build_where(srv, f: dict) -> tuple[str, dict]:
                     raise ValueError(f"{f['place']!r} looks like two roads: call find_intersection(road_a, road_b) "
                                      "and pass its NODE id as node='...' instead of place")
                 raise ValueError(f"{f['place']!r} is neither a known place nor a jurisdiction in the crash data. "
-                                 f"For a county or city use juris='Henrico'; known places include Richmond, Ashburn, Aldie, Leesburg, Fairfax, Reston, Herndon, Dulles airport")
+                                 f"For a county, city or region use juris='Loudoun' or juris='Northern Virginia'; known places include Richmond, Ashburn, Aldie, Leesburg, Fairfax, Reston, Herndon, Dulles airport")
             f = {**f, "juris": f["place"], "place": None}
     if f.get("juris"):
         names = resolve_juris(srv, f["juris"])
@@ -106,7 +106,7 @@ def _kind(name: str) -> str:
         "county" if re.search(r"\bcounty\b", n) else ""
 
 
-def resolve_juris(srv, text: str) -> list[str]:
+def _resolve_juris_one(srv, text: str) -> list[str]:
     """Jurisdiction names in the data that match free text, tolerating case, numbering, the words
     County/City, and typos ('prince grorge' -> '074. Prince George County'). When the text names
     the kind (county / city / town) that wins; when two different places still match ('Richmond':
@@ -1046,3 +1046,35 @@ def register(mcp, srv) -> None:
                 "note": ("k, a, b, c, o are numbers of CRASHES by their most severe injury, not people. "
                          "Describe changes over time only from year_by_year; if partial_latest_year is set, "
                          "compare that year using same_period, not its full-year total.")}
+
+
+# Named regions -> member jurisdictions (each resolved against the names in the data).
+_NOVA = ["Fairfax County", "City of Fairfax", "Loudoun County", "Arlington County", "City of Alexandria",
+         "Prince William County", "City of Falls Church", "City of Manassas", "City of Manassas Park"]
+_HAMPTON = ["City of Norfolk", "City of Virginia Beach", "City of Chesapeake", "City of Portsmouth",
+            "City of Suffolk", "City of Hampton", "City of Newport News", "City of Williamsburg",
+            "James City County", "York County", "City of Poquoson", "Isle of Wight County", "Gloucester County"]
+_TRI = ["City of Petersburg", "City of Hopewell", "City of Colonial Heights", "Prince George County", "Dinwiddie County"]
+REGIONS = {
+    "northern virginia": _NOVA, "northern va": _NOVA, "nova": _NOVA, "n va": _NOVA,
+    "hampton roads": _HAMPTON, "tidewater": _HAMPTON,
+    "tri cities": _TRI, "tricities": _TRI,
+}
+
+
+def _region_key(text: str) -> str:
+    k = re.sub(r"[^a-z ]+", " ", (text or "").lower())
+    k = re.sub(r"\b(the|region|area)\b", " ", k)
+    return re.sub(r"\s+", " ", k).strip()
+
+
+def resolve_juris(srv, text: str) -> list[str]:
+    """Like _resolve_juris_one, but a named region (Northern Virginia, Hampton Roads, Tri-Cities)
+    expands to all of its counties and cities."""
+    members = REGIONS.get(_region_key(text))
+    if members:
+        names: list[str] = []
+        for m in members:
+            names += _resolve_juris_one(srv, m)
+        return sorted(set(names))
+    return _resolve_juris_one(srv, text)
