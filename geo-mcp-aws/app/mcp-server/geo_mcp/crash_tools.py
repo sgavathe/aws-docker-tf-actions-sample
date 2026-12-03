@@ -56,7 +56,7 @@ def build_where(srv, f: dict) -> tuple[str, dict]:
                     raise ValueError(f"{f['place']!r} looks like two roads: call find_intersection(road_a, road_b) "
                                      "and pass its NODE id as node='...' instead of place")
                 raise ValueError(f"{f['place']!r} is neither a known place nor a jurisdiction in the crash data. "
-                                 f"For a county or city use juris='Henrico'; known places: Richmond, RIC airport, West End")
+                                 f"For a county or city use juris='Henrico'; known places include Richmond, Ashburn, Aldie, Leesburg, Fairfax, Reston, Herndon, Dulles airport")
             f = {**f, "juris": f["place"], "place": None}
     if f.get("juris"):
         names = resolve_juris(srv, f["juris"])
