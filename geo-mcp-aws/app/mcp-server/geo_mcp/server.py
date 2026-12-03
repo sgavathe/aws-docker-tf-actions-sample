@@ -59,6 +59,19 @@ PLACES = {
     "richmond airport": ("Richmond International Airport", -77.3197, 37.5052),
     "ric": ("Richmond International Airport", -77.3197, 37.5052),
     "west end": ("Richmond West End", -77.5800, 37.6000),
+    "aldie": ("Aldie", -77.6411, 38.9757),
+    "ashburn": ("Ashburn", -77.4875, 39.0437),
+    "sterling": ("Sterling", -77.4286, 39.0062),
+    "leesburg": ("Leesburg", -77.5636, 39.1157),
+    "south riding": ("South Riding", -77.5039, 38.9209),
+    "chantilly": ("Chantilly", -77.4311, 38.8943),
+    "centreville": ("Centreville", -77.4289, 38.8404),
+    "herndon": ("Herndon", -77.3861, 38.9696),
+    "reston": ("Reston", -77.3570, 38.9586),
+    "fairfax": ("Fairfax", -77.3064, 38.8462),
+    "tysons": ("Tysons", -77.2311, 38.9187),
+    "dulles airport": ("Washington Dulles International Airport", -77.4565, 38.9531),
+    "iad": ("Washington Dulles International Airport", -77.4565, 38.9531),
 }
 
 
