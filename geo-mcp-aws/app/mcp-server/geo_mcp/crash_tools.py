@@ -734,20 +734,26 @@ def register(mcp, srv) -> None:
                    count(*) FILTER (WHERE {cw} AND severity = 'A') AS a,
                    coalesce(sum({sev}) FILTER (WHERE {cw}), 0) AS epdo,
                    string_agg(DISTINCT route_label, ' & ') AS routes
-            FROM crash.crashes WHERE node IS NOT NULL AND {aw} GROUP BY node LIMIT {NET_MAX_NODES + 1}""", {**ap, **cp})
-        if len(nodes) > NET_MAX_NODES:
-            raise ValueError(f"more than {NET_MAX_NODES:,} intersections in this area; pick a county, city or smaller radius")
+            FROM crash.crashes WHERE node IS NOT NULL AND {aw} GROUP BY node
+            ORDER BY count(*) FILTER (WHERE {cw}) DESC, count(*) DESC LIMIT {NET_MAX_NODES}""", {**ap, **cp})
+        total_nodes = len(nodes)
+        if len(nodes) >= NET_MAX_NODES:   # large area (e.g. a region): keep the busiest intersections
+            total_nodes = fetch(f"SELECT count(DISTINCT node) AS n FROM crash.crashes WHERE node IS NOT NULL AND {aw}", ap)[0]["n"]
+        keep = [r["node"] for r in nodes]
         links = fetch(f"""
             WITH n AS (
               SELECT node, regexp_replace(rte_nm, '(NB|SB|EB|WB)$', '') AS rte, min(route_label) AS label,
                      percentile_cont(0.5) WITHIN GROUP (ORDER BY rns_mp) AS mp
               FROM crash.crashes
               WHERE node IS NOT NULL AND rns_mp IS NOT NULL AND rte_nm IS NOT NULL AND {aw}
+                AND node = ANY(%(keep)s)
               GROUP BY 1, 2),
             o AS (SELECT label, node, mp, lead(node) OVER w AS nnode, lead(mp) OVER w AS nmp
                   FROM n WINDOW w AS (PARTITION BY rte ORDER BY mp))
-            SELECT node, nnode, (nmp - mp) AS miles, label AS rte FROM o WHERE nnode IS NOT NULL""", ap)
+            SELECT node, nnode, (nmp - mp) AS miles, label AS rte FROM o WHERE nnode IS NOT NULL""", {**ap, "keep": keep})
         g = cn.build_graph(nodes, links)
+        g.graph["total_intersections"] = total_nodes
+        g.graph["capped"] = total_nodes > len(keep)
         if g.number_of_nodes() < 3:
             raise ValueError("too few connected intersections here to build a road network (needs route mileposts)")
         return g
