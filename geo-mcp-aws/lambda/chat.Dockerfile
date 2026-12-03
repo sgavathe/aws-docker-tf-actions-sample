@@ -6,6 +6,7 @@ COPY requirements.txt requirements-aws.txt ./
 RUN pip wheel --no-cache-dir --wheel-dir /wheels -r requirements.txt -r requirements-aws.txt
 
 FROM python:3.12-slim
+RUN apt-get update && apt-get install -y --no-install-recommends --only-upgrade libzstd1 && rm -rf /var/lib/apt/lists/*  # CVE-2026-124851
 COPY --from=public.ecr.aws/awsguru/aws-lambda-adapter:0.9.1 /lambda-adapter /opt/extensions/lambda-adapter
 RUN useradd --uid 10001 --create-home app
 WORKDIR /app
